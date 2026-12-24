@@ -501,6 +501,69 @@ def test_claude_baseurl_without_secret_errors():
         )
 
 
+def test_claude_config_dir_native_emits_env(monkeypatch):
+    # A native launcher carrying its own Claude config dir: the key is the first env
+    # the native path sets — config, not a provider override.
+    monkeypatch.setenv("HOME", "/home/fake")
+    launch = build_launch({"harness": "claude", "config": {"configDir": "~/.claude2"}}, base_env={})
+    assert launch.env == {"CLAUDE_CONFIG_DIR": "/home/fake/.claude2"}
+    assert launch.command == ["claude"]
+
+
+def test_claude_config_dir_absent_or_empty_keeps_launch_bare():
+    for config_dir in (None, ""):
+        launch = build_launch(
+            {"harness": "claude", "config": {"baseUrl": "", "configDir": config_dir}},
+            base_env={},
+        )
+        assert launch.env == {}  # byte-identical native launch: no env, ~/.claude as today
+        assert "CLAUDE_CONFIG_DIR" not in launch.unset
+        assert launch.command == ["claude"]
+
+
+def test_claude_config_dir_on_endpoint_path(monkeypatch):
+    # The key may ride the baseUrl path too — harmless config, never provider auth.
+    monkeypatch.setenv("HOME", "/home/fake")
+    launch = build_launch(
+        {
+            "harness": "claude",
+            "secretEnv": "DEEPSEEK_API_KEY",
+            "config": {
+                "baseUrl": "https://api.deepseek.com/anthropic",
+                "model": "deepseek-v4-pro",
+                "configDir": "~/.claude2",
+            },
+        },
+        base_env=_DEEPSEEK_ENV,
+    )
+    assert launch.env["CLAUDE_CONFIG_DIR"] == "/home/fake/.claude2"
+    assert launch.env["ANTHROPIC_BASE_URL"] == "https://api.deepseek.com/anthropic"
+    assert "CLAUDE_CONFIG_DIR" not in launch.unset  # the defensive unset never touches it
+
+
+@pytest.mark.parametrize("bad_value", [5, True, ["~/.claude2"], {"dir": "~/.claude2"}, "   "])
+def test_claude_config_dir_rejects_non_string(bad_value):
+    with pytest.raises(ProviderError, match="configDir"):
+        build_launch({"harness": "claude", "config": {"configDir": bad_value}}, base_env={})
+
+
+def test_claude_config_dir_extends_composition(tmp_path, monkeypatch):
+    # A child adds `configDir` over a base that omits it — additive, so extends never
+    # has to delete anything to carry a second config dir.
+    monkeypatch.setenv("HOME", "/home/fake")
+    _write_config(
+        tmp_path,
+        "base/claude.json",
+        {"abstract": True, "harness": "claude", "config": {"settings": {"model": "opus"}}},
+    )
+    child = {"extends": "base/claude.json", "config": {"configDir": "~/.claude2"}}
+    merged = load_merged_config(_write_config(tmp_path, "claude2/opus.json", child), tmp_path)
+    assert merged["config"] == {"settings": {"model": "opus"}, "configDir": "~/.claude2"}
+    launch = build_launch(merged, base_env={})
+    assert launch.env["CLAUDE_CONFIG_DIR"] == "/home/fake/.claude2"
+    assert launch.command == ["claude", "--settings", '{"model": "opus"}']
+
+
 # --- canonical mcpServers -> per-harness MCP dialects ---
 
 

@@ -109,12 +109,13 @@ run `claude`; a provider is only for overriding the endpoint/model/auth.
 When `baseUrl` is empty the harness sets no provider **environment** — a native launch keeps
 Claude Code's own endpoint, auth and model resolution. The two flag-shaped keys, `mcpServers`
 and `settings`, are still applied: they are configuration, not provider overrides, and a
-native launcher is exactly where they earn their keep. Otherwise the `config` block maps to
-environment variables:
+native launcher is exactly where they earn their keep — as is [`configDir`](#config-dir).
+Otherwise the `config` block maps to environment variables:
 
 | `config` key | Set as |
 |---|---|
 | `baseUrl` | `ANTHROPIC_BASE_URL` |
+| `configDir` | `CLAUDE_CONFIG_DIR` — a per-launch Claude config dir, `~`-expanded; applied on the native and `baseUrl` paths alike (see [below](#config-dir)) |
 | `authStyle` + `secretEnv` | `ANTHROPIC_AUTH_TOKEN` (bearer, default) or `ANTHROPIC_API_KEY` (apikey); the other is unset |
 | `model` | `ANTHROPIC_MODEL` |
 | `smallFastModel` | `ANTHROPIC_SMALL_FAST_MODEL` |
@@ -155,6 +156,43 @@ environment variables:
     1,000,000 tokens without `maxContextTokens`, unless `disable1M` is set.
 - `--prompt`/`--run` seed an interactive vs `--print` run — see the
   [prompt-seeding table](../provider.md#prompt-seeding).
+
+## Per-launch config dir { #config-dir }
+
+`configDir` points one provider ref at its own Claude config directory — Claude Code's
+official multi-account recipe is one config dir per account, each holding its own login,
+settings and session history (`.credentials.json` lives under it). The subscription is
+carried by the ref, so two terminals run two Claude subscriptions side by side with no
+hand-exported `CLAUDE_CONFIG_DIR`:
+
+```yaml
+# providers/claude2/opus.yaml
+schema: agedum-provider/v1
+extends: claude/opus        # the base ref; it omits configDir — adding the key is additive
+harness: claude
+config:
+  configDir: ~/.claude2
+```
+
+```bash
+agedum claude2/opus   # this terminal's Claude reads ~/.claude2 — log in there once (/login)
+agedum claude/opus    # another terminal keeps the default ~/.claude
+```
+
+- `CLAUDE_CONFIG_DIR` is applied on the native path (no `baseUrl`) and the custom-endpoint
+  path alike — it is configuration, not provider auth. Absent or empty → byte-identical
+  launch (`~/.claude` as today); a non-string value (int, bool, list, whitespace-only)
+  fails the launch loudly. Values should be absolute (`~/…` or a full path) — a relative
+  value resolves against the launch cwd.
+- Everything derived from the dir follows automatically: agedum applies the launch env
+  before computing the injection plan, so the global `CLAUDE.md`, `skills/`, the
+  [settings/scripts overlay](#claude-overlay), and the writable state dir under a
+  [sandbox](../provider.md#sandbox) all land in the configured dir — a fresh dir is created
+  at launch. `--dry-run` previews the same plan.
+- Injection over a git-tracked path inside the configured dir (a dotfiles checkout at
+  `~/.claude2`, say) is refused exactly as for `~/.claude`; untracked targets inject
+  normally.
+- The key is claude-only; other harnesses ignore it.
 
 ## MCP servers { #mcp }
 

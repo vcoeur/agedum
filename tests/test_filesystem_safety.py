@@ -92,6 +92,50 @@ def test_global_target_in_other_repository_is_guarded(tmp_path):
         launcher.assert_safe(tmp_path, harness.Plan(binds=[(tmp_path / "compiled", target)]))
 
 
+def _second_claude_dir_sources(tmp_path):
+    """A project source plus a global source whose target dir is `~/.claude2`."""
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "AGENTS.md").write_text("PROJECT-INSTRUCTIONS\n")
+    gconf = tmp_path / "gconf" / "agents"
+    gconf.mkdir(parents=True)
+    (gconf / "AGENTS.md").write_text("GLOBAL-INSTRUCTIONS\n")
+    global_ = Source(root=tmp_path, agents_md=gconf / "AGENTS.md", skills_dir=None)
+    return load_source(proj), global_
+
+
+def test_config_dir_target_under_tracked_second_claude_dir_refuses(tmp_path, monkeypatch):
+    # A second Claude config dir that happens to sit inside a git repo (e.g. a
+    # dotfiles checkout at ~/.claude2) goes through the same git-tracked guard as
+    # ~/.claude: a tracked CLAUDE.md refuses the launch.
+    cc = tmp_path / "claude2"
+    cc.mkdir()
+    (cc / "CLAUDE.md").write_text("tracked")
+    git(cc, "init", "-q")
+    git(cc, "add", "CLAUDE.md")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(cc))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))  # no claude overlay
+    project, global_ = _second_claude_dir_sources(tmp_path)
+    plan = harness.compile_claude(project, global_, tmp_path / "out")
+    assert cc / "CLAUDE.md" in [target for _, target in plan.binds]
+    with pytest.raises(launcher.LauncherError, match="git-tracked"):
+        launcher.assert_safe(project.root, plan)
+
+
+def test_config_dir_injection_planned_for_untracked_second_claude_dir(tmp_path, monkeypatch):
+    # Untracked targets under a fresh second config dir inject normally, and the
+    # writable state dir is that dir so write-confinement creates it at launch.
+    cc = tmp_path / "claude2"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(cc))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    project, global_ = _second_claude_dir_sources(tmp_path)
+    plan = harness.compile_claude(project, global_, tmp_path / "out")
+    targets = [target for _, target in plan.binds]
+    assert cc / "CLAUDE.md" in targets
+    launcher.assert_safe(project.root, plan)
+    assert plan.writable_dirs == [cc]
+
+
 @pytest.mark.parametrize("operation", ["ownership", "index"])
 def test_git_inspection_errors_fail_closed(tmp_path, monkeypatch, operation):
     original = subprocess.run

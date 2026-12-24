@@ -2851,9 +2851,35 @@ def _opencode_mcp_block(block: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 
+def _claude_config_dir(block: dict) -> str:
+    """`config.configDir` → the expanded ``CLAUDE_CONFIG_DIR`` value, or ``""``.
+
+    Absent or empty → ``""`` (byte-identical launch: no env, ``~/.claude`` as today).
+    Anything else that is not a non-empty string — an int, bool, list, or a
+    whitespace-only value — fails loudly naming the key.
+    """
+    raw = block.get("configDir")
+    if raw is None or raw == "":
+        return ""
+    if not isinstance(raw, str):
+        raise ProviderError(
+            f"claude config `configDir` must be a non-empty string path, got {raw!r}"
+        )
+    value = raw.strip()
+    if not value:
+        raise ProviderError("claude config `configDir` must be a non-empty string path")
+    return os.path.expanduser(value)
+
+
 def _claude_env(block: dict, secret_env: str, base_env: dict[str, str]) -> BuilderResult:
     base_url = str(block.get("baseUrl") or "").strip()
     command = ["claude", *_claude_mcp_flags(block), *_claude_settings_flags(block)]
+    # `configDir` — a per-launch Claude config dir (e.g. a second subscription in its
+    # own `~/.claude2`). Emitted as CLAUDE_CONFIG_DIR on both the native and the
+    # baseUrl path: it is config, not provider auth. cli/main applies launch.env to
+    # os.environ before the compile plan is computed, so compile_claude's injection
+    # targets, the overlay binds and Plan.writable_dirs all follow the same dir.
+    config_dir = _claude_config_dir(block)
     if not base_url:
         # A proxy option without a baseUrl has nothing to sit in front of — fail loudly
         # rather than silently run vanilla Claude against the real Anthropic API.
@@ -2864,7 +2890,7 @@ def _claude_env(block: dict, secret_env: str, base_env: dict[str, str]) -> Build
             )
         # Native Claude: no endpoint/auth/model env to set. The --mcp-config and --settings
         # flags built above still ride along — they are config, not provider overrides.
-        return {}, [], command, ()
+        return ({"CLAUDE_CONFIG_DIR": config_dir} if config_dir else {}), [], command, ()
     if not secret_env:
         raise ProviderError("claude config has a baseUrl but no secretEnv to supply the API token")
 
@@ -2914,6 +2940,9 @@ def _claude_env(block: dict, secret_env: str, base_env: dict[str, str]) -> Build
     ):
         if block.get(key) is True:
             env[var] = "1"
+
+    if config_dir:
+        env["CLAUDE_CONFIG_DIR"] = config_dir
 
     # Strict Anthropic-compat endpoints (e.g. DeepSeek's /anthropic) reject a `system`
     # role inside `messages[]`. This flag makes agedum's wrapper interpose a local proxy
