@@ -27,6 +27,7 @@ from agedum.harness import (
     reasonix_user_config_dir,
 )
 from agedum.launcher import Sandbox, assert_safe, build_bwrap_argv
+from agedum.provider import build_launch
 from agedum.sources import Source, load_source
 
 
@@ -247,6 +248,56 @@ def test_global_scope_lands_at_claude_config_dir_separately(tmp_path, monkeypatc
     assert _src_for(plan, cc / "CLAUDE.md").read_text() == "GLOBAL-INSTRUCTIONS\n"
     assert (_src_for(plan, cc / "skills") / "gskill" / "SKILL.md").exists()
     assert (_src_for(plan, proj / ".claude" / "skills") / "pskill" / "SKILL.md").exists()
+
+
+def test_config_dir_repoints_injection_targets(tmp_path, monkeypatch):
+    # Two refs differing only in `configDir`: each launch applies its env to os.environ
+    # before the compile plan is computed (the same ordering cli/main runs), so the
+    # global-scope binds and Plan.writable_dirs follow the configured dir — disjoint
+    # per-ref, nothing of one landing under the other's dir.
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))  # no claude overlay
+    proj = tmp_path / "proj"
+    (proj / ".agents" / "skills" / "pskill").mkdir(parents=True)
+    (proj / "AGENTS.md").write_text("PROJECT-INSTRUCTIONS\n")
+    (proj / ".agents" / "skills" / "pskill" / "SKILL.md").write_text(
+        "---\nname: pskill\ndescription: d\n---\n"
+    )
+    gconf = tmp_path / "gconf" / "agents"
+    gconf.mkdir(parents=True)
+    (gconf / "AGENTS.md").write_text("GLOBAL-INSTRUCTIONS\n")
+    gskills = tmp_path / "ghome" / ".config" / "agents" / "skills"
+    (gskills / "gskill").mkdir(parents=True)
+    (gskills / "gskill" / "SKILL.md").write_text("---\nname: gskill\ndescription: d\n---\n")
+
+    project = load_source(proj)
+    global_ = Source(root=tmp_path, agents_md=gconf / "AGENTS.md", skills_dir=gskills)
+
+    def plan_for(config_dir):
+        launch = build_launch(
+            {"harness": "claude", "config": {"configDir": str(config_dir)}}, base_env={}
+        )
+        dir_a = Path(launch.env["CLAUDE_CONFIG_DIR"])
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(dir_a))
+        return compile_claude(project, global_, tmp_path / "out"), dir_a
+
+    plan_a, dir_a = plan_for(tmp_path / "claude-a")
+    plan_b, dir_b = plan_for(tmp_path / "claude-b")
+    assert dir_a != dir_b
+
+    targets_a = _targets(plan_a)
+    targets_b = _targets(plan_b)
+    # Global scope lands under each ref's own dir — and never under the other's.
+    assert dir_a / "CLAUDE.md" in targets_a
+    assert dir_a / "skills" in targets_a
+    assert dir_b / "CLAUDE.md" in targets_b
+    assert dir_b / "skills" in targets_b
+    assert not any(target.is_relative_to(dir_b) for target in targets_a)
+    assert not any(target.is_relative_to(dir_a) for target in targets_b)
+
+    # The writable state dir is the effective dir, so a fresh `~/.claude2` is created
+    # at launch and state writes persist under write-confinement.
+    assert plan_a.writable_dirs == [dir_a]
+    assert plan_b.writable_dirs == [dir_b]
 
 
 def test_compile_kimi(tmp_path, monkeypatch):

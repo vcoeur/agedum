@@ -13,6 +13,13 @@ match); top-level skills keep their declared name.
 - **Claude** — each scope at its *own* location: project → `./CLAUDE.md` +
   `./.claude/skills/`; global (`~/.config/agents/AGENTS.md` + `~/.config/agents/skills/`) →
   `~/.claude/CLAUDE.md` + `~/.claude/skills/` (`$CLAUDE_CONFIG_DIR`-aware), never merged.
+  **`configDir`** (config key, string) points one provider ref at its own Claude config dir
+  (the multi-subscription case: `~/.claude2` holding its own login/settings/history):
+  `~`-expanded and emitted as `CLAUDE_CONFIG_DIR` on the native and `baseUrl` paths alike —
+  config, not provider auth — and since provider env lands in `os.environ` before the
+  compile plan is computed, the global injections, overlay binds and `Plan.writable_dirs`
+  follow the configured dir automatically; absent/empty → byte-identical `~/.claude`
+  launch, a non-string value fails loudly. Other harnesses ignore the key.
   Global scope also injects agentsconf's **Claude overlay** — `~/.config/agents/claude/settings.json`
   + `~/.config/agents/claude/scripts/` → `~/.claude/settings.json` + `~/.claude/scripts/`, each
   read-only and gated on the source existing (`_inject_claude_overlay`). agentsconf ships those to
@@ -434,7 +441,8 @@ Two modes, dispatched in `cli/main.py` on the first argument:
   one. `config.settings` (claude only) is the flag-shaped sibling: a settings document passed as
   `--settings '<json>'`, an **additional** layer merged over the user's own `settings.json` rather
   than replacing it. Both flag-shaped keys survive the **native** (no-`baseUrl`) path, which sets
-  no env at all — so `settings: {"model": …}` is how a native launcher pins its default model,
+  no provider env (`configDir` may add `CLAUDE_CONFIG_DIR` there — it is config, not a provider
+  override) — so `settings: {"model": …}` is how a native launcher pins its default model,
   since the `model` → `ANTHROPIC_MODEL` mapping needs an endpoint. This is the primary,
   user-facing entry.
 - **wrapper** — `agedum --wrapper <harness> [--sandbox] [--rw-dir DIR]... [--dry-run] -- <command...>`.
