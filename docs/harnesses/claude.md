@@ -182,7 +182,8 @@ agedum claude/opus    # another terminal keeps the default ~/.claude
 - `CLAUDE_CONFIG_DIR` is applied on the native path (no `baseUrl`) and the custom-endpoint
   path alike — it is configuration, not provider auth. Absent or empty → byte-identical
   launch (`~/.claude` as today); a non-string value (int, bool, list, whitespace-only)
-  fails the launch loudly.
+  fails the launch loudly. Values should be absolute (`~/…` or a full path) — a relative
+  value resolves against the launch cwd.
 - Everything derived from the dir follows automatically: agedum applies the launch env
   before computing the injection plan, so the global `CLAUDE.md`, `skills/`, the
   [settings/scripts overlay](#claude-overlay), and the writable state dir under a
