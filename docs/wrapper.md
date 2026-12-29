@@ -126,6 +126,13 @@ that already lives inside the launch directory is folded in — a parent bind co
 This confines the **filesystem** only: the network is untouched, so the harness still reaches
 its model endpoint. Like all of wrapper mode it is Linux-only and relies on `bwrap`.
 
+## ssh inside a launch
+
+With or without `--sandbox`, agedum hides the host's `/etc/ssh/ssh_config.d/` behind an empty
+mount, because `ssh` would normally reject the files in it. Host-wide ssh settings from that drop-in
+directory therefore do not apply inside agedum launches; `~/.ssh/config` does. See
+[Internals](internals.md#the-mount-namespace) for the reason.
+
 ## Temporary context and host writes
 
 Read-only compiled content is staged temporarily and exposed at its target only inside the

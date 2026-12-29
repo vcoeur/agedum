@@ -88,6 +88,17 @@ not ship survive. File binds (CLAUDE.md / AGENTS.md) pass through unchanged.
 This is why agedum is harness-agnostic at the launch layer: every agent CLI ultimately
 just *reads files*, and the namespace makes the compiled files be those files.
 
+**The host's ssh drop-ins are hidden.** The namespace maps only your own uid, so root-owned
+files appear to belong to `nobody`, and `ssh` refuses to run when a file it includes from
+`/etc/ssh/ssh_config.d/` has such an owner (`Bad owner or permissions on …`). When that
+directory exists, agedum mounts an empty tmpfs over it (`--tmpfs /etc/ssh/ssh_config.d`),
+with or without `--sandbox`, so `ssh` and git over ssh work. The consequence: host-wide ssh
+settings from that drop-in directory do not apply inside agedum launches. Settings in
+`/etc/ssh/ssh_config` itself and in `~/.ssh/config` still apply; put anything you need from
+a drop-in in the latter. This holds for every launch, including those where `bwrap` creates no
+user namespace (agedum run as root, or a setuid `bwrap`) and `ssh` would have accepted the
+drop-ins.
+
 ## Safety
 
 Two rules, both validated empirically and not to be regressed:

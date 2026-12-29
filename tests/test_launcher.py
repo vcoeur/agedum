@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+import agedum.launcher as launcher_module
 from agedum.harness import Plan, Sandbox, compile_claude
 from agedum.launcher import (
     LauncherError,
@@ -223,6 +224,26 @@ def test_virtualfs_sweeps_safe_override_stubs(tmp_path):
     assert not (proj / ".agents").exists()  # both stub levels swept
 
 
+@pytest.mark.skipif(shutil.which("bwrap") is None, reason="bwrap not installed")
+def test_virtualfs_hides_ssh_dropins(tmp_path, monkeypatch):
+    # Default mode on purpose: write-confinement mounts a tmpfs on /tmp, which would hide the
+    # drop-in under tmp_path even without the mount tested here.
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    dropin_dir = tmp_path / "ssh_config.d"
+    dropin_dir.mkdir()
+    dropin = dropin_dir / "20-proxy.conf"
+    dropin.write_text("Host *\n")
+    monkeypatch.setattr(launcher_module, "SSH_CONFIG_DROPIN_DIR", dropin_dir)
+
+    marker = tmp_path / "marker.txt"
+    rc = run_virtualfs(proj, Plan(), ["bash", "-c", f"ls -A {dropin_dir} > {marker}"])
+
+    assert rc == 0
+    assert marker.read_text() == ""  # the child saw an empty directory
+    assert dropin.read_text() == "Host *\n"  # the host file is untouched
+
+
 def test_run_appends_plan_extra_args_after_command(monkeypatch, tmp_path):
     import agedum.launcher as launcher_mod
 
@@ -305,6 +326,48 @@ def test_build_bwrap_argv_sandbox_confines(tmp_path, monkeypatch):
         argv, "--ro-bind"
     )
     assert argv[-2:] == ["--", "claude"]
+
+
+@pytest.mark.parametrize("sandboxed", [False, True])
+def test_build_bwrap_argv_shadows_ssh_dropin_dir(tmp_path, monkeypatch, sandboxed):
+    dropin_dir = tmp_path / "etc" / "ssh_config.d"
+    dropin_dir.mkdir(parents=True)
+    monkeypatch.setattr(launcher_module, "SSH_CONFIG_DROPIN_DIR", dropin_dir)
+    # A writable grant above the drop-in dir must not re-expose it.
+    sandbox = Sandbox(enabled=sandboxed, read_write=(str(tmp_path),))
+
+    argv = build_bwrap_argv(Plan(), ["claude"], sandbox=sandbox)
+
+    assert argv[1:4] == ["--ro-bind" if sandboxed else "--dev-bind", "/", "/"]
+    position = argv.index(str(dropin_dir))
+    assert argv[position - 1] == "--tmpfs"
+    assert 4 <= position - 1 < argv.index("--")
+    if sandboxed:
+        assert argv.index(str(tmp_path)) < position
+
+
+@pytest.mark.parametrize("sandboxed", [False, True])
+def test_build_bwrap_argv_resolves_symlinked_ssh_dropin_dir(tmp_path, monkeypatch, sandboxed):
+    real_dir = tmp_path / "site" / "ssh_config.d"
+    real_dir.mkdir(parents=True)
+    link = tmp_path / "ssh_config.d"
+    link.symlink_to(real_dir)
+    monkeypatch.setattr(launcher_module, "SSH_CONFIG_DROPIN_DIR", link)
+
+    argv = build_bwrap_argv(Plan(), ["claude"], sandbox=Sandbox(enabled=sandboxed))
+
+    assert argv[argv.index(str(real_dir)) - 1] == "--tmpfs"
+    assert str(link) not in argv
+
+
+@pytest.mark.parametrize("sandboxed", [False, True])
+def test_build_bwrap_argv_skips_absent_ssh_dropin_dir(tmp_path, monkeypatch, sandboxed):
+    dropin_dir = tmp_path / "absent"
+    monkeypatch.setattr(launcher_module, "SSH_CONFIG_DROPIN_DIR", dropin_dir)
+
+    argv = build_bwrap_argv(Plan(), ["claude"], sandbox=Sandbox(enabled=sandboxed))
+
+    assert str(dropin_dir) not in argv
 
 
 def test_writable_roots_unions_launch_dir_injection_parents_and_rw(tmp_path, monkeypatch):

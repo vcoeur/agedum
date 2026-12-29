@@ -29,6 +29,10 @@ from agedum.harness import Plan, Sandbox
 # The token a sandbox ``read_write`` template expands to the project root.
 PROJECT_ROOT_TOKEN = "${PROJECT_ROOT}"
 
+# Root-owned files appear as nobody's in the user namespace, and ssh refuses to run when a
+# drop-in it includes from here is owned by neither root nor the user.
+SSH_CONFIG_DROPIN_DIR = Path("/etc/ssh/ssh_config.d")
+
 
 class LauncherError(RuntimeError):
     """A launch could not proceed safely (e.g. tracked target, or bwrap missing)."""
@@ -146,7 +150,7 @@ def build_bwrap_argv(
     Directory binds are overlaid per-child (see :func:`_effective_binds`) so a skills bind
     adds agedum's skills without erasing hand-authored ones already in the target dir.
     ``safe_overrides`` are tmpfs-shadowed — an empty mount hides the real path without
-    touching disk."""
+    touching disk. The host's ssh drop-in directory is shadowed the same way in both modes."""
     if sandbox is not None and sandbox.enabled:
         argv = [
             "bwrap", "--ro-bind", "/", "/",
@@ -158,6 +162,10 @@ def build_bwrap_argv(
         argv = ["bwrap", "--dev-bind", "/", "/"]
     for override_target in sorted(plan.safe_overrides):
         argv += ["--tmpfs", str(override_target)]
+    # Only when present: bwrap would otherwise create the mountpoint on the host. Resolved:
+    # bwrap cannot mount over a symlink.
+    if SSH_CONFIG_DROPIN_DIR.is_dir():
+        argv += ["--tmpfs", str(SSH_CONFIG_DROPIN_DIR.resolve())]
     for src, target in _effective_binds(plan):
         argv += ["--ro-bind", str(src), str(target)]
     argv += ["--", *command]
