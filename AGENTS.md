@@ -582,6 +582,13 @@ override).
   be writable), and a `--ro-bind`/`--bind` **source resolves from the host** even when its
   path is tmpfs-shadowed in the namespace (so agedum's compiled files under `/tmp` still bind
   with `--tmpfs /tmp` active). Off by default — every existing launch is unchanged.
+- **ssh drop-ins are hidden in both modes.** The user namespace maps only the user's uid, so
+  root-owned files appear as `nobody` and ssh rejects any file it includes from
+  `/etc/ssh/ssh_config.d` ("Bad owner or permissions"). `build_bwrap_argv` mounts an empty
+  tmpfs there, only when the directory exists (bwrap must never create it on the host), and
+  after the writable binds so no grant re-exposes it. Consequence: host-wide ssh settings
+  from that directory do not apply inside a launch; `/etc/ssh/ssh_config` and
+  `~/.ssh/config` still do.
 
 - Git ownership is queried from each target's actual worktree, including nested source
   roots and global targets in another repository. Unexpected Git errors refuse launch.
